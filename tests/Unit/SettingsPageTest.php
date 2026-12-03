@@ -17,7 +17,7 @@ use Semitexa\Core\Authorization\SubjectInterface;
 use Semitexa\Crud\Application\Payload\Request\SettingsDefinition;
 use Semitexa\Crud\Application\Service\Settings\SettingsPages;
 use Semitexa\Crud\Application\Service\Settings\SettingsValues;
-use Semitexa\Crud\Application\Service\Submit\SettingsSaveAction;
+use Semitexa\Crud\Application\Ui\Form\SettingsSaveAction;
 use Semitexa\Crud\Application\Service\Twig\CrudTwigExtension;
 use Semitexa\Crud\Attribute\AsSettingsPage;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;

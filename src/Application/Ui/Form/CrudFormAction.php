@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Semitexa\Crud\Application\Service\Submit;
+namespace Semitexa\Crud\Application\Ui\Form;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;

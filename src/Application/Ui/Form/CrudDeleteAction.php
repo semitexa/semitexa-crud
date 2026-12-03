@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Semitexa\Crud\Application\Service\Submit;
+namespace Semitexa\Crud\Application\Ui\Form;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
@@ -38,6 +38,10 @@ final class CrudDeleteAction extends CrudFormAction implements UiFormSubmitActio
         }
         [$screen, $record] = $target;
         $label = $screen->crud()->label;
+        if ($record === null) {
+            // target() already refuses a delete that names no record; this says so to the types.
+            return UiFormSubmitActionResult::rejected('This form does not say which record it deletes.');
+        }
 
         try {
             $this->records->delete($screen, $record);
