@@ -22,8 +22,8 @@ use Semitexa\Crud\Application\Resource\Response\CrudPageResponse;
 use Semitexa\Crud\Application\Service\Palette\CrudScreenCommands;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
 use Semitexa\Crud\Application\Service\Screen\CrudScreens;
-use Semitexa\Crud\Application\Service\Submit\CrudDeleteAction;
-use Semitexa\Crud\Application\Service\Submit\CrudSaveAction;
+use Semitexa\Crud\Application\Ui\Form\CrudDeleteAction;
+use Semitexa\Crud\Application\Ui\Form\CrudSaveAction;
 use Semitexa\Crud\Application\Service\Twig\CrudTwigExtension;
 use Semitexa\Crud\Application\Service\Action\CrudActionHandlerInterface;
 use Semitexa\Crud\Application\Service\Action\CrudActionHandlers;
@@ -153,6 +153,18 @@ final class CrudScreenTest extends TestCase
         self::assertFalse($result->accepted);
         self::assertSame(['sku' => 'Another gadget already has this sku.'], $result->fieldErrors);
         self::assertNull($this->db->last('INSERT'));
+    }
+
+    #[Test]
+    public function a_delete_form_that_names_no_record_deletes_nothing(): void
+    {
+        $this->grant(['gadgets.read', 'gadgets.delete']);
+        $this->db->rows = [self::storedGadget()];
+
+        $result = $this->action(CrudDeleteAction::class)->handle($this->context([], ['crud' => 'test.gadgets']));
+
+        self::assertSame('This form does not say which record it deletes.', $result->message);
+        self::assertNull($this->db->last('DELETE'), 'nothing was deleted');
     }
 
     #[Test]
