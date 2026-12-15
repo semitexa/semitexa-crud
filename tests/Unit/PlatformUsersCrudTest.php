@@ -153,6 +153,35 @@ final class PlatformUsersCrudTest extends TestCase
         self::assertSame([], $screen->check(['role' => 'owner', 'status' => 'active'], $this->row('boss@museum.test')), 'its role unchanged, it can be saved');
     }
 
+    /**
+     * A member row had no matching role choice, so an admin saving a member's
+     * new name submitted whatever role the form fell back to.
+     */
+    #[Test]
+    public function a_member_keeps_their_role_when_an_admin_renames_them(): void
+    {
+        $screen = new TestUsersCrud();
+        $roles = [];
+        foreach ($screen->fields() as $field) {
+            if ($field->name === 'role') {
+                $roles = array_column($field->options, 'value');
+            }
+        }
+        self::assertContains('member', $roles, 'the role choice offers member');
+
+        $id = Uuid7::generate();
+        $this->users['mia@museum.test'] = ['id' => $id, 'tenant' => 'museum', 'role' => 'member'];
+        $this->orm->getAdapter()->execute(
+            "INSERT INTO platform_user (id, email, password_hash, display_name, tenant_id, role, status, created_at) VALUES (:id, 'mia@museum.test', 'x', '', 'museum', 'member', 'active', '2026-10-21 00:00:00')",
+            ['id' => Uuid7::toBytes($id)],
+        );
+        $this->signIn('ada@museum.test');
+        self::assertSame([], $screen->check(['displayName' => 'Mia', 'role' => 'member', 'status' => 'active'], $this->row('mia@museum.test')));
+
+        $this->signIn('eve@museum.test');
+        self::assertArrayHasKey('role', $screen->check(['role' => 'member', 'status' => 'active'], $this->row('mia@museum.test')), 'an editor changes no user, a member neither');
+    }
+
     #[Test]
     public function only_an_owner_or_an_admin_changes_users(): void
     {

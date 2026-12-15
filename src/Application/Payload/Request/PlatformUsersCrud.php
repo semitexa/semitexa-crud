@@ -38,7 +38,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
     /** No site id matches: tenant ids are letters, digits, '_' and '-'. */
     private const NOBODY = '#none';
 
-    private const RANK = ['editor' => 1, 'admin' => 2, 'owner' => 3];
+    private const RANK = ['member' => 0, 'editor' => 1, 'admin' => 2, 'owner' => 3];
 
     public function fields(): array
     {
@@ -49,6 +49,8 @@ abstract class PlatformUsersCrud extends CrudDefinition
                 'owner' => ['label' => 'Owner', 'tone' => 'danger'],
                 'admin' => ['label' => 'Admin', 'tone' => 'warning'],
                 'editor' => ['label' => 'Editor', 'tone' => 'neutral'],
+                // A signed-in person of the site who is not its staff.
+                'member' => ['label' => 'Member', 'tone' => 'neutral'],
             ])->required()->filterable()->sortable(),
             Field::choice('status', [
                 'active' => ['label' => 'Active', 'tone' => 'success'],
@@ -104,7 +106,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
         if ($visitor === null || !$visitor->user->getRole()->canManageUsers()) {
             return ['role' => 'Only an owner or an admin changes users.'];
         }
-        $mine = self::RANK[$visitor->user->getRole()->value] ?? 0;
+        $mine = self::RANK[$visitor->user->getRole()->value];
         $theirs = self::RANK[(string) $existing->role] ?? 0;
         $wanted = self::RANK[(string) ($values['role'] ?? $existing->role)] ?? 0;
         $wantedRole = (string) ($values['role'] ?? $existing->role);
