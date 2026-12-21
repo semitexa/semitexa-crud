@@ -122,6 +122,7 @@ final class CollectionFeedHandler extends AbstractSseCollectionFeedHandler imple
         foreach ($compiled->items as $model) {
             $rows[] = $payload->row($model, $fields);
         }
+        $rows = $payload->completeRows($compiled->items, $rows);
         $rows = $this->withPivotLabels($rows, $compiled->items, $fields, $metadata);
 
         return $response->withRows($rows, $compiled->page, $compiled->cursorPage, FeedDeclarations::filterOptions($fields, $counts), $fields->idField());

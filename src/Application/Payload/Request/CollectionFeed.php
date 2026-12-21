@@ -83,6 +83,20 @@ abstract class CollectionFeed implements SseCollectionFeedPayloadInterface
     }
 
     /**
+     * A page of rows, after row() made each: a feed that shows what no column
+     * of its model holds (a count, another package's data) fills it here, in
+     * one call for the page rather than one query per row.
+     *
+     * @param list<object>               $models the page's models, in the order of $rows
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    public function completeRows(array $models, array $rows): array
+    {
+        return $rows;
+    }
+
+    /**
      * The class's route attribute — #[AsCollectionFeed], or #[AsCrud] for a
      * screen — which names the model and the paging.
      */
