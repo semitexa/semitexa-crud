@@ -121,6 +121,17 @@ final class CollectionFeedServedTest extends TestCase
         self::assertSame(['d', 'c'], self::codes($this->serve($feed)));
     }
 
+    #[Test]
+    public function a_feed_completes_its_page_in_one_call(): void
+    {
+        $feed = new SkusCompletedFeed();
+        $page = $this->serve($feed);
+
+        self::assertSame(1, $feed->calls, 'one call for the page, not one per row');
+        self::assertSame(['a', 'b'], $feed->seen);
+        self::assertSame(['A!', 'B!'], array_column($page['data'], 'shout'));
+    }
+
     /** @return array<string, mixed> */
     private function serve(CollectionFeed $feed): array
     {
@@ -202,4 +213,26 @@ final class SkusSortableIdFeed extends SkusFeed
 #[AsCollectionFeed(path: '/crud-fixture/skus/cursor', name: 'crud-fixture.skus.cursor', model: SkuResource::class, paginationMode: CollectionPaginationPolicy::MODE_CURSOR, defaultPerPage: 2, perPageOptions: [2])]
 final class SkusCursorFeed extends SkusFeed
 {
+}
+
+/** Adds a value no column holds, for the whole page at once. */
+#[AsCollectionFeed(path: '/crud-fixture/skus/completed', name: 'crud-fixture.skus.completed', model: SkuResource::class, defaultPerPage: 2, perPageOptions: [2])]
+final class SkusCompletedFeed extends SkusFeed
+{
+    public int $calls = 0;
+
+    /** @var list<string> */
+    public array $seen = [];
+
+    public function completeRows(array $models, array $rows): array
+    {
+        $this->calls++;
+        foreach ($models as $i => $model) {
+            \assert($model instanceof SkuResource);
+            $this->seen[] = $model->code;
+            $rows[$i]['shout'] = strtoupper($model->code) . '!';
+        }
+
+        return $rows;
+    }
 }

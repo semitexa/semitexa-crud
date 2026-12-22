@@ -6,13 +6,12 @@ namespace Semitexa\Crud\Application\Payload\Request;
 
 use Semitexa\Crud\Application\Service\Action\SendPasswordResetLink;
 use Semitexa\Crud\Domain\Model\CrudAction;
-use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Query\ResourceModelQuery;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Field\Field;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
+use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
-use Semitexa\Platform\User\Domain\Enum\UserRole;
 
 /**
  * The users of semitexa/platform-user as a screen: list, search, filter, and
@@ -35,11 +34,6 @@ use Semitexa\Platform\User\Domain\Enum\UserRole;
  */
 abstract class PlatformUsersCrud extends CrudDefinition
 {
-    /** No site id matches: tenant ids are letters, digits, '_' and '-'. */
-    private const NOBODY = '#none';
-
-    private const RANK = ['member' => 0, 'editor' => 1, 'admin' => 2, 'owner' => 3];
-
     public function fields(): array
     {
         return [
@@ -64,17 +58,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
 
     public function query(ResourceModelQuery $query): ResourceModelQuery
     {
-        $visitor = self::visitor();
-        if ($visitor === null) {
-            return $query->where(PlatformUserResourceModel::column('tenantId'), Operator::Equals, self::NOBODY);
-        }
-        if ($visitor->isOwner()) {
-            return $query;
-        }
-
-        return $query
-            ->where(PlatformUserResourceModel::column('tenantId'), Operator::Equals, $visitor->getTenantId() !== '' ? $visitor->getTenantId() : self::NOBODY)
-            ->where(PlatformUserResourceModel::column('role'), Operator::NotEquals, UserRole::Owner->value);
+        return UserAdministration::scope($query, self::visitor());
     }
 
     /**
@@ -85,7 +69,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
      */
     public function allows(string $operation): bool
     {
-        return $operation === 'edit' && (self::visitor()?->user->getRole()->canManageUsers() ?? false);
+        return $operation === 'edit' && UserAdministration::mayManage(self::visitor());
     }
 
     public function actions(): array
@@ -99,40 +83,18 @@ abstract class PlatformUsersCrud extends CrudDefinition
 
     public function check(array $values, ?object $existing): array
     {
-        $visitor = self::visitor();
         if ($existing === null) {
             return ['email' => 'Create accounts with bin/semitexa user:add: the password is chosen there.'];
         }
-        if ($visitor === null || !$visitor->user->getRole()->canManageUsers()) {
-            return ['role' => 'Only an owner or an admin changes users.'];
-        }
-        $mine = self::RANK[$visitor->user->getRole()->value];
-        $theirs = self::RANK[(string) $existing->role] ?? 0;
-        $wanted = self::RANK[(string) ($values['role'] ?? $existing->role)] ?? 0;
-        $wantedRole = (string) ($values['role'] ?? $existing->role);
+        $stored = get_object_vars($existing);
+        $read = static fn (string $key): string => is_scalar($stored[$key] ?? null) ? (string) $stored[$key] : '';
 
-        if ((string) $existing->id === $visitor->getId()
-            && ($wantedRole !== (string) $existing->role || (string) ($values['status'] ?? $existing->status) !== (string) $existing->status)) {
-            return ['role' => 'Your own role and status are changed by another administrator, or with bin/semitexa.'];
-        }
-        if ($theirs > $mine) {
-            return ['role' => 'This user\'s role is above yours.'];
-        }
-        if ($wanted > $mine) {
-            return ['role' => 'You cannot give a role above your own.'];
-        }
-        // An owner administers every site and belongs to none: one bound to a
-        // site, or a site-less admin, is a misconfiguration every check reads
-        // differently. Asked only of a role being changed: an owner bound to a
-        // site, from an install made before user:add refused one (SiteAccess
-        // keeps them), was refused every save, a new name included.
-        if ($wantedRole !== (string) $existing->role && ($wantedRole === UserRole::Owner->value) !== ((string) $existing->tenantId === '')) {
-            return ['role' => (string) $existing->tenantId === ''
-                ? 'An account of no site is an owner; to step one down, use bin/semitexa.'
-                : 'An owner belongs to no site: make one with bin/semitexa user:add --role=owner.'];
-        }
-
-        return [];
+        return UserAdministration::refusal(
+            self::visitor(),
+            ['id' => $read('id'), 'role' => $read('role'), 'status' => $read('status'), 'tenantId' => $read('tenantId')],
+            is_string($values['role'] ?? null) ? $values['role'] : null,
+            is_string($values['status'] ?? null) ? $values['status'] : null,
+        );
     }
 
     /** The signed-in platform-user account; null for anyone else. */
