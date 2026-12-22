@@ -87,6 +87,9 @@ abstract class CollectionFeed implements SseCollectionFeedPayloadInterface
      * of its model holds (a count, another package's data) fills it here, in
      * one call for the page rather than one query per row.
      *
+     * row() runs first and reads every declared field from the model, so such a
+     * field needs a row() of the feed's own that leaves it empty.
+     *
      * @param list<object>               $models the page's models, in the order of $rows
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
