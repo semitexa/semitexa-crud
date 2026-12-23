@@ -224,6 +224,7 @@ final class PlatformUsersCrudTest extends TestCase
         $records = $this->records();
         (new \ReflectionProperty($records, 'container'))->setValue($records, $container);
         $sessions = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_sign_in ORDER BY started_at')->fetchAll(), 'ended_reason');
+        $acts = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->fetchAll(), 'ended_reason');
         $open = fn (string $at): string => $signIns->open(new PlatformUser(id: $eve, email: 'eve@museum.test', passwordHash: 'x', tenantId: 'museum'), 'Firefox on Linux', 3600, new \DateTimeImmutable($at));
         $screen = new TestUsersCrud();
         $this->signIn('ada@museum.test');
@@ -237,11 +238,11 @@ final class PlatformUsersCrudTest extends TestCase
             ['eve' => $eve],
         );
         $save(['displayName' => 'Eve', 'status' => 'active']);
-        self::assertSame([null], $sessions(), 'a new name signs nobody out');
+        self::assertSame([[null], [null]], [$sessions(), $acts()], 'a new name signs nobody out');
 
         $save(['status' => 'disabled']);
         self::assertSame([SignInRegistry::ENDED_DISABLED], $sessions());
-        self::assertSame([ActingAsUser::ENDED_DISABLED], array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->fetchAll(), 'ended_reason'));
+        self::assertSame([ActingAsUser::ENDED_DISABLED], $acts());
 
         // Left open while the user was off: over before they are let back in.
         $open('2026-12-23 10:00:00');
@@ -258,7 +259,7 @@ final class PlatformUsersCrudTest extends TestCase
             self::assertStringContainsString('platform_user_act', $e->getMessage());
         }
         self::assertSame('active', $records->find($screen, $eve)?->status);
-        self::assertNull($sessions()[2]);
+        self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED, null], $sessions());
     }
 
     #[Test]
