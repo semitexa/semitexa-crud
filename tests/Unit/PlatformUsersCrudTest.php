@@ -15,6 +15,7 @@ use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Crud\Application\Handler\PayloadHandler\CollectionFeedHandler;
 use Semitexa\Crud\Application\Payload\Request\PlatformUsersCrud;
 use Semitexa\Crud\Application\Resource\Response\CollectionFeedJsonResponse;
+use Semitexa\Crud\Application\Service\Action\EndSessionsOnStatusChange;
 use Semitexa\Crud\Application\Service\Relation\RelationOptions;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
 use Semitexa\Crud\Attribute\AsCrud;
@@ -24,6 +25,8 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\CollectionQueryCompiler;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
@@ -190,6 +193,73 @@ final class PlatformUsersCrudTest extends TestCase
 
         $this->signIn('eve@museum.test');
         self::assertArrayHasKey('role', $screen->check(['role' => 'editor', 'status' => 'disabled'], $this->row('eve@museum.test')), 'an editor, even with users.edit');
+    }
+
+    /** A disabled user's sessions were only refused: switching the user on again let them back in (tk-users-app-disable-ends-sessions). */
+    #[Test]
+    public function a_changed_status_ends_the_user_s_sessions_and_every_act_as_them(): void
+    {
+        foreach ([
+            'CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL UNIQUE, user_id VARCHAR(36) NOT NULL,
+                tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL DEFAULT 0, started_at DATETIME NOT NULL,
+                last_seen_at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
+            'CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, secret_hash CHAR(64) NOT NULL UNIQUE, actor_id VARCHAR(36) NOT NULL,
+                actor_sign_in CHAR(64) NOT NULL, actor_credential_version INT NOT NULL, target_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+                reason VARCHAR(500) NOT NULL, started_at DATETIME NOT NULL, ends_at DATETIME NOT NULL, accepted_at DATETIME NULL,
+                ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
+        ] as $sql) {
+            $this->orm->getAdapter()->execute($sql);
+        }
+        $eve = $this->users['eve@museum.test']['id'];
+        $signIns = new SignInRegistry();
+        $acting = new ActingAsUser();
+        foreach ([$signIns, $acting] as $service) {
+            (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
+        }
+        $after = new EndSessionsOnStatusChange();
+        (new \ReflectionProperty($after, 'signIns'))->setValue($after, $signIns);
+        (new \ReflectionProperty($after, 'acting'))->setValue($after, $acting);
+        $container = $this->createMock(ContainerInterface::class);
+        $container->method('get')->willReturnCallback(static fn (string $id): object => $id === EndSessionsOnStatusChange::class ? $after : throw new \LogicException($id));
+        $records = $this->records();
+        (new \ReflectionProperty($records, 'container'))->setValue($records, $container);
+        $sessions = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_sign_in ORDER BY started_at')->fetchAll(), 'ended_reason');
+        $acts = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->fetchAll(), 'ended_reason');
+        $open = fn (string $at): string => $signIns->open(new PlatformUser(id: $eve, email: 'eve@museum.test', passwordHash: 'x', tenantId: 'museum'), 'Firefox on Linux', 3600, new \DateTimeImmutable($at));
+        $screen = new TestUsersCrud();
+        $this->signIn('ada@museum.test');
+        $save = function (array $values) use ($records, $screen, $eve): void {
+            $records->save($screen, $records->find($screen, $eve), $values);
+        };
+
+        $open('2026-12-23 09:00:00');
+        $this->orm->getAdapter()->execute(
+            "INSERT INTO platform_user_act VALUES ('a', 's', 'owner', 'x', 0, :eve, 'museum', 'why', '2026-12-23 09:00:00', '2099-01-01 00:00:00', '2026-12-23 09:00:00', NULL, NULL)",
+            ['eve' => $eve],
+        );
+        $save(['displayName' => 'Eve', 'status' => 'active']);
+        self::assertSame([[null], [null]], [$sessions(), $acts()], 'a new name signs nobody out');
+
+        $save(['status' => 'disabled']);
+        self::assertSame([SignInRegistry::ENDED_DISABLED], $sessions());
+        self::assertSame([ActingAsUser::ENDED_DISABLED], $acts());
+
+        // Left open while the user was off: over before they are let back in.
+        $open('2026-12-23 10:00:00');
+        $save(['status' => 'active']);
+        self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED], $sessions());
+
+        // Not signed out, not saved.
+        $this->orm->getAdapter()->execute('DROP TABLE platform_user_act');
+        $open('2026-12-23 11:00:00');
+        try {
+            $save(['status' => 'disabled']);
+            self::fail('saved although the acts could not be ended');
+        } catch (\Throwable $e) {
+            self::assertStringContainsString('platform_user_act', $e->getMessage());
+        }
+        self::assertSame('active', $records->find($screen, $eve)?->status);
+        self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED, null], $sessions());
     }
 
     #[Test]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Crud\Application\Payload\Request;
 
+use Semitexa\Crud\Application\Service\Action\EndSessionsOnStatusChange;
 use Semitexa\Crud\Application\Service\Action\SendPasswordResetLink;
 use Semitexa\Crud\Domain\Model\CrudAction;
 use Semitexa\Orm\Query\ResourceModelQuery;
@@ -49,7 +50,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
             Field::choice('status', [
                 'active' => ['label' => 'Active', 'tone' => 'success'],
                 'disabled' => ['label' => 'Disabled', 'tone' => 'neutral'],
-            ])->required()->filterable()->sortable()->help('A disabled account cannot sign in; its sessions end on their next request.'),
+            ])->required()->filterable()->sortable()->help('A disabled account cannot sign in; it is signed out everywhere.'),
             Field::text('tenantId')->label('Site')->readOnly()->filterable()->sortable(),
             Field::datetime('lastLoginAt')->label('Last sign-in')->readOnly()->sortable(),
             Field::datetime('createdAt')->label('Created')->readOnly()->sortable()->hideOnList(),
@@ -95,6 +96,11 @@ abstract class PlatformUsersCrud extends CrudDefinition
             is_string($values['role'] ?? null) ? $values['role'] : null,
             is_string($values['status'] ?? null) ? $values['status'] : null,
         );
+    }
+
+    public function afterSave(): string
+    {
+        return EndSessionsOnStatusChange::class;
     }
 
     /** The signed-in platform-user account; null for anyone else. */

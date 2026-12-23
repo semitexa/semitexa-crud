@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Semitexa\Crud\Application\Service\Screen;
 
+use Psr\Container\ContainerInterface;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Container\RequestScopedContainer;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
@@ -39,6 +41,9 @@ final class CrudRecords
 
     #[InjectAsReadonly]
     protected TenantContextStoreInterface $tenantContextStore;
+
+    #[InjectAsReadonly]
+    protected ContainerInterface $container;
 
     public function find(CrudDefinition $screen, string $id): ?object
     {
@@ -177,11 +182,27 @@ final class CrudRecords
             $overrides[$metadata->versionProperty] = $version;
         }
 
-        return $this->orm->getAggregateWriteEngine()->write(
+        $write = fn (): object => $this->orm->getAggregateWriteEngine()->write(
             $existing === null ? ResourceChangeOperation::Insert : ResourceChangeOperation::Update,
             self::build($metadata->className, $overrides, $existing),
             $this->tenant($metadata),
         );
+        $class = $screen->afterSave();
+        if ($class === null) {
+            return $write();
+        }
+        // Resolved before the write: a wrong class is found with nothing written.
+        $after = RequestScopedContainer::forCurrentExecution($this->container)->get($class);
+        if (!$after instanceof CrudAfterSaveInterface) {
+            throw new \LogicException(sprintf('%s::afterSave() names %s, which is not a %s.', $screen::class, $class, CrudAfterSaveInterface::class));
+        }
+
+        return $this->orm->getTransactionManager()->run(static function () use ($write, $after, $screen, $existing): object {
+            $stored = $write();
+            $after->saved($screen, $existing, $stored);
+
+            return $stored;
+        });
     }
 
     public function delete(CrudDefinition $screen, object $existing): void

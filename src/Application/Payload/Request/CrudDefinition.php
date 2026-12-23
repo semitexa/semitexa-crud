@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Crud\Application\Payload\Request;
 
 use Semitexa\Crud\Attribute\AsCrud;
+use Semitexa\Crud\Application\Service\Screen\CrudAfterSaveInterface;
 use Semitexa\Crud\Domain\Model\CrudAction;
 
 /**
@@ -92,6 +93,17 @@ abstract class CrudDefinition extends CollectionFeed
     public function check(array $values, ?object $existing): array
     {
         return [];
+    }
+
+    /**
+     * What has to happen with every save of a record, stored together with it
+     * or not at all: an #[AsService] class. Default: nothing.
+     *
+     * @return class-string<CrudAfterSaveInterface>|null
+     */
+    public function afterSave(): ?string
+    {
+        return null;
     }
 
     /**
