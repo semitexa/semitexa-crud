@@ -19,6 +19,7 @@ use Semitexa\Core\Resource\RenderProfile;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Core\Tool\AppSiteState;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
+use Semitexa\Crud\Application\Payload\Request\SettingsDefinition;
 use Semitexa\Crud\Application\Resource\Response\CollectionFeedJsonResponse;
 use Semitexa\Crud\Application\Resource\Response\CrudPageResponse;
 use Semitexa\Crud\Application\Service\Palette\CrudScreenCommands;
@@ -37,6 +38,7 @@ use Semitexa\PlatformUi\Domain\Model\Grid\UiGridAction;
 use Semitexa\PlatformUi\Domain\Model\Grid\UiGridActionContext;
 use Semitexa\PlatformUi\Domain\Model\Grid\UiGridActionResult;
 use Semitexa\Crud\Attribute\AsCrud;
+use Semitexa\Crud\Attribute\AsSettingsPage;
 use Semitexa\Orm\Adapter\DatabaseAdapterInterface;
 use Semitexa\Orm\Adapter\MySqlType;
 use Semitexa\Orm\Adapter\QueryResult;
@@ -54,7 +56,6 @@ use Semitexa\Orm\Domain\Enum\RelationWritePolicy;
 use Semitexa\Orm\Metadata\ResourceModelMetadataRegistry;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\ResourceModelQuery;
-use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
@@ -84,7 +85,7 @@ final class CrudScreenTest extends TestCase
         CrudScreens::reset();
         CrudActionHandlers::reset();
         UiPermissions::reset();
-        CurrentAppAccess::useCatalog(null);
+        $this->site->restore();
     }
 
     #[Test]
@@ -213,6 +214,39 @@ final class CrudScreenTest extends TestCase
 
         $refused = ['Gadgets are not open to your account.', 0];
         self::assertSame([[$done, 1], $refused, $refused], $answers);
+    }
+
+    /** Route discovery reads `env::` in a path, so that is where the page is and what the gate asks about. */
+    #[Test]
+    public function a_screen_is_part_of_the_app_its_path_from_the_environment_is_under(): void
+    {
+        $screens = [
+            new #[AsCrud(id: 'test.env', path: 'env::CRUD_TEST_UNSET_PATH::/crud/gadgets/env', model: CrudGadgetModel::class, label: 'Gadget')] class extends CrudDefinition {
+                public function fields(): array
+                {
+                    return [];
+                }
+            },
+            new #[AsSettingsPage(id: 'test.env', path: 'env::CRUD_TEST_UNSET_PATH::/crud/gadgets/env', title: 'Gadgets')] class extends SettingsDefinition {
+                public function fields(): array
+                {
+                    return [];
+                }
+            },
+        ];
+        $access = $this->site->screenAccess();
+        $seen = [];
+        foreach ($screens as $screen) {
+            $path = $screen instanceof CrudDefinition ? $screen->crud()->path : $screen->page()->path;
+            $answers = [];
+            foreach ([null, AppSiteState::Off] as $state) {
+                $this->site->state = $state;
+                $answers[] = $access->refuses($screen);
+            }
+            $seen[] = [$path, $answers];
+        }
+
+        self::assertSame([['/crud/gadgets/env', [false, true]], ['/crud/gadgets/env', [false, true]]], $seen);
     }
 
     #[Test]

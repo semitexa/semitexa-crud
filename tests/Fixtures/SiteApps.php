@@ -18,6 +18,20 @@ final class SiteApps implements AppAccessInterface
 {
     public ?AppSiteState $state = null;
 
+    private readonly ?AppCatalog $before;
+
+    public function __construct()
+    {
+        $before = (new \ReflectionProperty(CurrentAppAccess::class, 'catalog'))->getValue();
+        $this->before = $before instanceof AppCatalog ? $before : null;
+    }
+
+    /** Puts back the catalog the worker had before {@see screenAccess()} replaced it. */
+    public function restore(): void
+    {
+        CurrentAppAccess::useCatalog($this->before);
+    }
+
     public function siteState(string $app, string $tenantId): ?AppSiteState
     {
         return $this->state;

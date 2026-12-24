@@ -8,6 +8,7 @@ use Attribute;
 use Semitexa\Core\Attribute\AbstractPayloadRoute;
 use Semitexa\Core\Attribute\Capability;
 use Semitexa\Core\Auth\PayloadAccessType;
+use Semitexa\Core\Config\EnvValueResolver;
 use Semitexa\Core\Contract\DeclaresRequiredPermissionsInterface;
 use Semitexa\Core\Resource\RenderProfile;
 use Semitexa\Crud\Application\Resource\Response\SettingsPageResponse;
@@ -89,9 +90,11 @@ final class AsSettingsPage extends AbstractPayloadRoute implements DeclaresRequi
             throw new \InvalidArgumentException(sprintf('#[AsSettingsPage] id "%s" must be dotted lowercase words, like "shop.store".', $id));
         }
 
+        // `env::` as route discovery reads it: the page's links and the app it is part of are asked of this path.
+        $served = EnvValueResolver::resolve($path);
         parent::__construct(
             doc: $doc,
-            path: $path,
+            path: is_string($served) ? $served : $path,
             methods: ['GET'],
             name: $id,
             responseWith: SettingsPageResponse::class,

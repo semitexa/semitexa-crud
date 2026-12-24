@@ -25,7 +25,6 @@ use Semitexa\Crud\Application\Service\Twig\CrudTwigExtension;
 use Semitexa\Crud\Attribute\AsSettingsPage;
 use Semitexa\Crud\Tests\Fixtures\SiteApps;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
@@ -53,7 +52,7 @@ final class SettingsPageTest extends TestCase
     {
         SettingsPages::reset();
         UiPermissions::reset();
-        CurrentAppAccess::useCatalog(null);
+        $this->site->restore();
     }
 
     #[Test]
