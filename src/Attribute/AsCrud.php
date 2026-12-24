@@ -10,6 +10,7 @@ use Semitexa\Core\Attribute\Capability;
 use Semitexa\Core\Attribute\SseGateModel;
 use Semitexa\Core\Attribute\TransportType;
 use Semitexa\Core\Auth\PayloadAccessType;
+use Semitexa\Core\Config\EnvValueResolver;
 use Semitexa\Core\Contract\DeclaresRequiredPermissionsInterface;
 use Semitexa\Core\Contract\DeclaresWatchScopesInterface;
 use Semitexa\Core\Resource\CollectionPaginationPolicy;
@@ -136,9 +137,11 @@ final class AsCrud extends AbstractPayloadRoute implements CollectionFeedRouteIn
             throw new \InvalidArgumentException(sprintf('#[AsCrud] permission "%s" must be a permission prefix, like "catalog".', $permission));
         }
 
+        // `env::` as route discovery reads it: the page's links and the app it is part of are asked of this path.
+        $served = EnvValueResolver::resolve($path);
         parent::__construct(
             doc: $doc,
-            path: $path,
+            path: is_string($served) ? $served : $path,
             methods: ['GET'],
             name: $id,
             responseWith: CrudPageResponse::class,

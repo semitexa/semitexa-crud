@@ -8,7 +8,9 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
 use Semitexa\Crud\Application\Service\Screen\CrudScreens;
+use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Crud\Application\Service\Settings\SettingsPages;
+use Semitexa\Crud\Attribute\AsCrud;
 use Semitexa\Orm\Metadata\ColumnRef;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Field\UiField;
@@ -20,7 +22,7 @@ use Semitexa\PlatformUi\Domain\Model\Palette\UiPaletteItem;
 /**
  * Ctrl+K: every CRUD screen ("Products") and its create dialog ("New
  * product"), by the screen's names, and every settings page ("Store settings"). The palette drops a command whose
- * permission the visitor lacks.
+ * permission the visitor lacks; one of an app the site refuses them is not given to it.
  *
  * Then the records themselves: from two characters on, each screen the
  * visitor may read is searched by its searchable fields (as its grid's search
@@ -34,19 +36,17 @@ final class CrudScreenCommands implements UiCommandSourceInterface
     #[InjectAsReadonly]
     protected CrudRecords $records;
 
+    #[InjectAsReadonly]
+    protected ScreenAppAccess $apps;
+
     public function search(string $query, int $limit): iterable
     {
         $needle = mb_strtolower($query);
         $found = 0;
-        foreach (CrudScreens::all() as $crud) {
+        $screens = $this->screens();
+        foreach ($screens as $crud) {
             $names = [mb_strtolower($crud->plural()), mb_strtolower($crud->label), mb_strtolower((string) $crud->nav)];
             if (array_filter($names, static fn (string $name): bool => $name !== '' && str_contains($name, $needle)) === []) {
-                continue;
-            }
-            // Checked here, not left to the palette: a screen without a
-            // permission is for signed-in visitors (as its route is), while the
-            // palette shows an item without one to everybody, guests included.
-            if (!UiPermissions::permits($crud->permissionFor('read'))) {
                 continue;
             }
             yield new UiPaletteItem(
@@ -78,6 +78,10 @@ final class CrudScreenCommands implements UiCommandSourceInterface
             if ($found >= $limit || !str_contains($names, $needle) || !UiPermissions::permits($page->permission)) {
                 continue;
             }
+            $definition = SettingsPages::get($page->id);
+            if ($definition === null || $this->apps->refuses($definition)) {
+                continue;
+            }
             yield new UiPaletteItem(
                 title: $page->title . ' settings',
                 href: (string) $page->path,
@@ -91,15 +95,31 @@ final class CrudScreenCommands implements UiCommandSourceInterface
         if (mb_strlen($query) < 2) {
             return;
         }
-        foreach (CrudScreens::all() as $id => $crud) {
-            if ($found >= $limit || !UiPermissions::permits($crud->permissionFor('read'))) {
-                continue;
+        foreach (array_keys($screens) as $id) {
+            if ($found >= $limit) {
+                return;
             }
             foreach ($this->records($id, $query, $limit - $found) as $item) {
                 yield $item;
                 $found++;
             }
         }
+    }
+
+    /**
+     * The screens the visitor may open. The permission is checked here, not left to the palette: a
+     * screen without one is for signed-in visitors (as its route is), while the palette shows an item
+     * without one to everybody, guests included.
+     *
+     * @return array<string, AsCrud> by id
+     */
+    private function screens(): array
+    {
+        return array_filter(CrudScreens::all(), function (AsCrud $crud): bool {
+            $screen = UiPermissions::permits($crud->permissionFor('read')) ? CrudScreens::get($crud->id) : null;
+
+            return $screen !== null && !$this->apps->refuses($screen);
+        });
     }
 
     /** @return list<UiPaletteItem> the screen's records whose searchable fields hold the query */
