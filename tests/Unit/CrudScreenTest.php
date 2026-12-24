@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Crud\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Authorization\Domain\Contract\AuthorizerInterface;
@@ -16,6 +17,7 @@ use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\PayloadAccessType;
 use Semitexa\Core\Resource\RenderProfile;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Core\Tool\AppSiteState;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
 use Semitexa\Crud\Application\Resource\Response\CollectionFeedJsonResponse;
 use Semitexa\Crud\Application\Resource\Response\CrudPageResponse;
@@ -29,6 +31,7 @@ use Semitexa\Crud\Application\Service\Action\CrudActionHandlerInterface;
 use Semitexa\Crud\Application\Service\Action\CrudActionHandlers;
 use Semitexa\Crud\Application\Service\Grid\CrudGridAction;
 use Semitexa\Crud\Attribute\AsCrudAction;
+use Semitexa\Crud\Tests\Fixtures\SiteApps;
 use Semitexa\Crud\Domain\Model\CrudAction;
 use Semitexa\PlatformUi\Domain\Model\Grid\UiGridAction;
 use Semitexa\PlatformUi\Domain\Model\Grid\UiGridActionContext;
@@ -51,6 +54,7 @@ use Semitexa\Orm\Domain\Enum\RelationWritePolicy;
 use Semitexa\Orm\Metadata\ResourceModelMetadataRegistry;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\ResourceModelQuery;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
@@ -64,12 +68,14 @@ use Semitexa\PlatformUi\Domain\Model\Field\Field;
 final class CrudScreenTest extends TestCase
 {
     private FakeCrudAdapter $db;
+    private SiteApps $site;
 
     protected function setUp(): void
     {
         CrudActionHandlers::add(new MarkGadgetsFixture());
         CrudScreens::discover([GadgetCrudFixture::class, PartCrudFixture::class]);
         $this->db = new FakeCrudAdapter();
+        $this->site = new SiteApps();
         $this->grant(['gadgets.read', 'gadgets.create', 'gadgets.edit']);
     }
 
@@ -78,6 +84,7 @@ final class CrudScreenTest extends TestCase
         CrudScreens::reset();
         CrudActionHandlers::reset();
         UiPermissions::reset();
+        CurrentAppAccess::useCatalog(null);
     }
 
     #[Test]
@@ -180,6 +187,34 @@ final class CrudScreenTest extends TestCase
         self::assertSame('This form does not name a screen it may write.', $this->action(CrudSaveAction::class)->handle($context)->message);
     }
 
+    /** @return iterable<string, array{string, \Closure(self): (\Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult|UiGridActionResult)}> */
+    public static function writes(): iterable
+    {
+        yield 'create' => ['Gadget created.', static fn (self $test): object => $test->save(['name' => 'Widget', 'sku' => 'w-1', 'price' => '1'])];
+        yield 'edit' => ['Gadget saved.', static fn (self $test): object => $test->save(['name' => 'Renamed', 'sku' => 'g-1', 'price' => '5.00'], record: 'gad-1', version: 3)];
+        yield 'delete' => ['Gadget deleted.', static fn (self $test): object => $test->delete('gad-1')];
+        yield 'an action of the grid' => ['Deleted 1 gadget.', static fn (self $test): object => $test->gridAction(CrudAction::delete(), 'row', ['gad-1'])];
+    }
+
+    /** A submit comes by platform-ui's route, which is part of no app, so the gate that refuses the screen does not see it. */
+    #[Test]
+    #[DataProvider('writes')]
+    public function a_dialog_opened_before_the_site_took_the_app_away_writes_nothing(string $done, \Closure $write): void
+    {
+        $this->grant(['gadgets.read', 'gadgets.create', 'gadgets.edit', 'gadgets.delete']);
+        $answers = [];
+        foreach ([null, AppSiteState::Off, AppSiteState::Restricted] as $state) {
+            $this->db->executed = [];
+            $this->db->rows = [self::storedGadget()];
+            $this->site->state = $state;
+            $message = $write($this)->message;
+            $answers[] = [$message, count(preg_grep('/^(INSERT|UPDATE|DELETE)/', array_column($this->db->executed, 'sql')) ?: [])];
+        }
+
+        $refused = ['Gadgets are not open to your account.', 0];
+        self::assertSame([[$done, 1], $refused, $refused], $answers);
+    }
+
     #[Test]
     public function a_record_outside_the_screen_s_query_cannot_be_edited(): void
     {
@@ -264,6 +299,23 @@ final class CrudScreenTest extends TestCase
         $commands = iterator_to_array($this->action(CrudScreenCommands::class)->search('Gad', 10), false);
         self::assertSame([], $commands, 'no screen and no record the visitor may not read');
         self::assertNull($this->db->first('SELECT'), 'a screen the visitor may not read is not even queried');
+    }
+
+    #[Test]
+    public function ctrl_k_finds_nothing_of_an_app_the_site_turned_off(): void
+    {
+        $this->db->rows = [self::storedGadget()];
+        $found = [];
+        foreach ([null, AppSiteState::Off] as $state) {
+            $this->db->executed = [];
+            $this->site->state = $state;
+            foreach (['a', 'gadg'] as $query) {
+                $found[] = array_map(static fn ($c) => $c->title, iterator_to_array($this->action(CrudScreenCommands::class)->search($query, 10), false));
+            }
+            $found[] = count($this->db->executed);
+        }
+
+        self::assertSame([['Gadgets', 'New gadget', 'Parts', 'New part'], ['Gadgets', 'New gadget', 'Gadget'], 1, ['Parts', 'New part'], [], 0], $found);
     }
 
     #[Test]
@@ -448,6 +500,9 @@ final class CrudScreenTest extends TestCase
         (new \ReflectionProperty($records, 'tenantContextStore'))->setValue($records, $this->createMock(TenantContextStoreInterface::class));
         $action = new $class();
         (new \ReflectionProperty($action, 'records'))->setValue($action, $records);
+        if (property_exists($action, 'apps')) {
+            (new \ReflectionProperty($action, 'apps'))->setValue($action, $this->site->screenAccess());
+        }
         if (property_exists($action, 'relations')) {
             $relations = new \Semitexa\Crud\Application\Service\Relation\RelationOptions();
             (new \ReflectionProperty($relations, 'orm'))->setValue($relations, $orm);

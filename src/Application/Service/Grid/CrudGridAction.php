@@ -11,6 +11,7 @@ use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
 use Semitexa\Crud\Application\Service\Action\CrudActionHandlers;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
 use Semitexa\Crud\Application\Service\Screen\CrudScreens;
+use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Orm\Exception\ConstraintViolationException;
 use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
@@ -23,9 +24,9 @@ use Semitexa\PlatformUi\Domain\Model\Grid\UiGridActionResult;
  * Every CRUD screen's grid actions. The grid has already let through only an
  * action it was rendered with, in a scope it offers; this takes the screen
  * from the grid's signed props, the action from the SCREEN (not from what the
- * page sent), checks the visitor's permission for it, and finds the records
- * through the screen's query() — an id the screen does not hold is skipped,
- * never acted on.
+ * page sent), checks what the site says of the screen's app and the visitor's
+ * permission for the action, and finds the records through the screen's
+ * query() — an id the screen does not hold is skipped, never acted on.
  */
 #[AsService]
 #[ExecutionScoped]
@@ -36,6 +37,9 @@ final class CrudGridAction implements UiGridActionInterface
 
     #[InjectAsReadonly]
     protected CrudRecords $records;
+
+    #[InjectAsReadonly]
+    protected ScreenAppAccess $apps;
 
     public function name(): string
     {
@@ -61,6 +65,9 @@ final class CrudGridAction implements UiGridActionInterface
             return UiGridActionResult::refused('This action is not available here.');
         }
         $crud = $screen->crud();
+        if ($this->apps->refuses($screen)) {
+            return UiGridActionResult::refused(sprintf('%s are not open to your account.', $crud->plural()));
+        }
         if (!UiPermissions::permits($crud->permissionFor('read')) || !UiPermissions::permits($action->permissionOn($crud))) {
             return UiGridActionResult::refused(sprintf('You may not %s %s.', mb_strtolower($action->label), mb_strtolower($crud->plural())));
         }

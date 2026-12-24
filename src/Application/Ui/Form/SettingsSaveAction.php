@@ -7,6 +7,7 @@ namespace Semitexa\Crud\Application\Ui\Form;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Crud\Application\Service\Settings\SettingsPages;
 use Semitexa\Crud\Application\Service\Settings\SettingsValues;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
@@ -18,10 +19,10 @@ use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult;
 
 /**
  * Every settings page's form. The page comes from the form's SIGNED props
- * (`settings`), the permission is checked for the visitor submitting (a
- * submit arrives through HUG, not through the page's protected route), the
- * field rules have already passed on the server, and only the page's own
- * fields are stored.
+ * (`settings`), the site's answer about the page's app and the permission are
+ * checked for the visitor submitting (a submit arrives through HUG, not through
+ * the page's protected route), the field rules have already passed on the
+ * server, and only the page's own fields are stored.
  */
 #[AsService]
 #[ExecutionScoped]
@@ -32,6 +33,9 @@ final class SettingsSaveAction implements UiFormSubmitActionInterface
 
     #[InjectAsReadonly]
     protected SettingsValues $values;
+
+    #[InjectAsReadonly]
+    protected ScreenAppAccess $apps;
 
     public function name(): string
     {
@@ -46,6 +50,9 @@ final class SettingsSaveAction implements UiFormSubmitActionInterface
             return UiFormSubmitActionResult::rejected('This form does not name a settings page.');
         }
         $page = $definition->page();
+        if ($this->apps->refuses($definition)) {
+            return UiFormSubmitActionResult::rejected(sprintf('The %s settings are not open to your account.', mb_strtolower($page->title)));
+        }
         if (!UiPermissions::permits($page->permission)) {
             return UiFormSubmitActionResult::rejected(sprintf('You may not change the %s settings.', mb_strtolower($page->title)));
         }

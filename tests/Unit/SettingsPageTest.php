@@ -14,13 +14,18 @@ use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\PayloadAccessType;
 use Semitexa\Core\Authorization\SubjectInterface;
+use Semitexa\Core\Tool\AppSiteState;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Crud\Application\Payload\Request\SettingsDefinition;
+use Semitexa\Crud\Application\Service\Palette\CrudScreenCommands;
 use Semitexa\Crud\Application\Service\Settings\SettingsPages;
 use Semitexa\Crud\Application\Service\Settings\SettingsValues;
 use Semitexa\Crud\Application\Ui\Form\SettingsSaveAction;
 use Semitexa\Crud\Application\Service\Twig\CrudTwigExtension;
 use Semitexa\Crud\Attribute\AsSettingsPage;
+use Semitexa\Crud\Tests\Fixtures\SiteApps;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
@@ -34,11 +39,13 @@ use Semitexa\PlatformUi\Domain\Model\Field\Field;
 final class SettingsPageTest extends TestCase
 {
     private MemorySettingsStore $store;
+    private SiteApps $site;
 
     protected function setUp(): void
     {
         SettingsPages::discover([ShopSettingsFixture::class, MailSettingsFixture::class]);
         $this->store = new MemorySettingsStore();
+        $this->site = new SiteApps();
         $this->grant(['shop.settings']);
     }
 
@@ -46,6 +53,7 @@ final class SettingsPageTest extends TestCase
     {
         SettingsPages::reset();
         UiPermissions::reset();
+        CurrentAppAccess::useCatalog(null);
     }
 
     #[Test]
@@ -96,6 +104,28 @@ final class SettingsPageTest extends TestCase
         self::assertSame('This form does not name a settings page.', $this->action()->handle($context)->message);
     }
 
+    /** A submit comes by platform-ui's route, which is part of no app, so the gate that refuses the page does not see it. */
+    #[Test]
+    public function a_page_of_an_app_the_site_turned_off_is_not_saved_nor_found(): void
+    {
+        $commands = new CrudScreenCommands();
+        (new \ReflectionProperty($commands, 'apps'))->setValue($commands, $this->site->screenAccess());
+        $seen = [];
+        foreach ([AppSiteState::Off, null] as $state) {
+            $this->site->state = $state;
+            $seen[] = [
+                $this->save(['name' => 'Kiosk', 'threshold' => '9'])->message,
+                array_keys($this->store->rows),
+                array_map(static fn ($c) => $c->title, iterator_to_array($commands->search('settings', 10), false)),
+            ];
+        }
+
+        self::assertSame([
+            ['The shop settings are not open to your account.', [], ['Mail settings']],
+            ['Shop settings saved.', ['test.shop'], ['Shop settings', 'Mail settings']],
+        ], $seen);
+    }
+
     /** @param array<string, mixed> $values */
     private function save(array $values): \Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult
     {
@@ -106,6 +136,7 @@ final class SettingsPageTest extends TestCase
     {
         $action = new SettingsSaveAction();
         (new \ReflectionProperty($action, 'values'))->setValue($action, $this->values());
+        (new \ReflectionProperty($action, 'apps'))->setValue($action, $this->site->screenAccess());
 
         return $action;
     }
@@ -165,6 +196,7 @@ final class MemorySettingsStore implements SettingsStoreInterface
 }
 
 #[AsSettingsPage(id: 'test.shop', path: '/settings/shop', title: 'Shop', group: 'shop', permission: 'shop.settings', nav: 'Admin', order: 1)]
+#[PartOfApp(SiteApps::class)]
 final class ShopSettingsFixture extends SettingsDefinition
 {
     public function fields(): array
