@@ -197,11 +197,14 @@ final class CrudRecords
             throw new \LogicException(sprintf('%s::afterSave() names %s, which is not a %s.', $screen::class, $class, CrudAfterSaveInterface::class));
         }
 
-        return $this->orm->getTransactionManager()->run(static function () use ($write, $after, $screen, $existing): object {
+        return $this->orm->getTransactionManager()->run(function () use ($write, $after, $screen, $existing, $metadata): object {
             $stored = $write();
             $after->saved($screen, $existing, $stored);
+            /** @var int|string $id */
+            $id = $stored->{self::primaryKey($metadata)};
 
-            return $stored;
+            // The hook may have written the record once more, as EndSessionsOnStatusChange does.
+            return $this->find($screen, (string) $id) ?? $stored;
         });
     }
 

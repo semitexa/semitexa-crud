@@ -233,8 +233,9 @@ final class PlatformUsersCrudTest extends TestCase
         $version = static fn (): ?int => $users->findById($eve)?->getCredentialVersion();
         $screen = new TestUsersCrud();
         $this->signIn('ada@museum.test');
-        $save = function (array $values) use ($records, $screen, $eve): void {
-            $records->save($screen, $records->find($screen, $eve), $values);
+        $save = static function (array $values) use ($records, $screen, $eve): void {
+            $saved = $records->save($screen, $records->find($screen, $eve), $values);
+            self::assertEquals($records->find($screen, $eve), $saved, 'the record as stored, and good for the next save');
         };
 
         $open('2026-12-23 09:00:00');
