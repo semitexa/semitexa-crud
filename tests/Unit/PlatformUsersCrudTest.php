@@ -25,6 +25,7 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\CollectionQueryCompiler;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
+use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -213,12 +214,14 @@ final class PlatformUsersCrudTest extends TestCase
         $eve = $this->users['eve@museum.test']['id'];
         $signIns = new SignInRegistry();
         $acting = new ActingAsUser();
-        foreach ([$signIns, $acting] as $service) {
+        $users = new PlatformUserRepository();
+        foreach ([$signIns, $acting, $users] as $service) {
             (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
         }
         $after = new EndSessionsOnStatusChange();
         (new \ReflectionProperty($after, 'signIns'))->setValue($after, $signIns);
         (new \ReflectionProperty($after, 'acting'))->setValue($after, $acting);
+        (new \ReflectionProperty($after, 'users'))->setValue($after, $users);
         $container = $this->createMock(ContainerInterface::class);
         $container->method('get')->willReturnCallback(static fn (string $id): object => $id === EndSessionsOnStatusChange::class ? $after : throw new \LogicException($id));
         $records = $this->records();
@@ -226,10 +229,13 @@ final class PlatformUsersCrudTest extends TestCase
         $sessions = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_sign_in ORDER BY started_at')->fetchAll(), 'ended_reason');
         $acts = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->fetchAll(), 'ended_reason');
         $open = fn (string $at): string => $signIns->open(new PlatformUser(id: $eve, email: 'eve@museum.test', passwordHash: 'x', tenantId: 'museum'), 'Firefox on Linux', 3600, new \DateTimeImmutable($at));
+        // What every session of hers holds, the site's own as well: over once it is another.
+        $version = static fn (): ?int => $users->findById($eve)?->getCredentialVersion();
         $screen = new TestUsersCrud();
         $this->signIn('ada@museum.test');
-        $save = function (array $values) use ($records, $screen, $eve): void {
-            $records->save($screen, $records->find($screen, $eve), $values);
+        $save = static function (array $values) use ($records, $screen, $eve): void {
+            $saved = $records->save($screen, $records->find($screen, $eve), $values);
+            self::assertEquals($records->find($screen, $eve), $saved, 'the record as stored, and good for the next save');
         };
 
         $open('2026-12-23 09:00:00');
@@ -238,16 +244,25 @@ final class PlatformUsersCrudTest extends TestCase
             ['eve' => $eve],
         );
         $save(['displayName' => 'Eve', 'status' => 'active']);
-        self::assertSame([[null], [null]], [$sessions(), $acts()], 'a new name signs nobody out');
+        self::assertSame([[null], [null], 0], [$sessions(), $acts(), $version()], 'a new name signs nobody out');
 
         $save(['status' => 'disabled']);
         self::assertSame([SignInRegistry::ENDED_DISABLED], $sessions());
         self::assertSame([ActingAsUser::ENDED_DISABLED], $acts());
+        self::assertGreaterThan(0, $whileOff = $version());
 
         // Left open while the user was off: over before they are let back in.
         $open('2026-12-23 10:00:00');
         $save(['status' => 'active']);
         self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED], $sessions());
+        self::assertGreaterThan($whileOff, $whenBack = $version());
+
+        // A status nobody knows let nobody in, and is put right here.
+        $this->orm->getAdapter()->execute("UPDATE platform_user SET status = 'archived' WHERE email = 'eve@museum.test'");
+        self::assertSame('archived', $records->find($screen, $eve)?->status);
+        $save(['status' => 'active']);
+        self::assertSame('active', $records->find($screen, $eve)?->status);
+        self::assertGreaterThan($whenBack, $whenBack = $version());
 
         // Not signed out, not saved.
         $this->orm->getAdapter()->execute('DROP TABLE platform_user_act');
@@ -260,6 +275,7 @@ final class PlatformUsersCrudTest extends TestCase
         }
         self::assertSame('active', $records->find($screen, $eve)?->status);
         self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED, null], $sessions());
+        self::assertSame($whenBack, $version());
     }
 
     #[Test]
