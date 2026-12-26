@@ -10,6 +10,10 @@ use Psr\Container\ContainerInterface;
 use Semitexa\Api\Application\Service\Collection\CollectionFeedSupport;
 use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\Event\UserDisabled;
+use Semitexa\Core\Event\EventDispatcherInterface;
+use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Crud\Application\Handler\PayloadHandler\CollectionFeedHandler;
@@ -27,6 +31,8 @@ use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
 use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\DisabledAccount;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -196,9 +202,12 @@ final class PlatformUsersCrudTest extends TestCase
         self::assertArrayHasKey('role', $screen->check(['role' => 'editor', 'status' => 'disabled'], $this->row('eve@museum.test')), 'an editor, even with users.edit');
     }
 
-    /** A disabled user's sessions were only refused: switching the user on again let them back in (tk-users-app-disable-ends-sessions). */
+    /**
+     * A disabled user's sessions were only refused: switching the user on again let them back in (tk-users-app-disable-ends-sessions).
+     * So were their access tokens and agents, which semitexa/api revokes on the event (tk-disabled-account-loses-its-tokens-for-good).
+     */
     #[Test]
-    public function a_changed_status_ends_the_user_s_sessions_and_every_act_as_them(): void
+    public function a_changed_status_ends_all_the_user_was_given(): void
     {
         foreach ([
             'CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL UNIQUE, user_id VARCHAR(36) NOT NULL,
@@ -208,6 +217,8 @@ final class PlatformUsersCrudTest extends TestCase
                 actor_sign_in CHAR(64) NOT NULL, actor_credential_version INT NOT NULL, target_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
                 reason VARCHAR(500) NOT NULL, started_at DATETIME NOT NULL, ends_at DATETIME NOT NULL, accepted_at DATETIME NULL,
                 ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
+            'CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+                kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)',
         ] as $sql) {
             $this->orm->getAdapter()->execute($sql);
         }
@@ -215,13 +226,26 @@ final class PlatformUsersCrudTest extends TestCase
         $signIns = new SignInRegistry();
         $acting = new ActingAsUser();
         $users = new PlatformUserRepository();
-        foreach ([$signIns, $acting, $users] as $service) {
+        $journal = new SecurityJournal();
+        foreach ([$signIns, $acting, $users, $journal] as $service) {
             (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
         }
+        // What the packages that keep something for her are told, the status she has by then, and whether a failure of
+        // theirs (a deadlock, say) could still take that status back.
+        $told = [];
+        $transactions = $this->orm->getTransactionManager();
+        $events = $this->createMock(EventDispatcherInterface::class);
+        $events->method('dispatch')->willReturnCallback(static function (object $event) use (&$told, $users, $eve, $transactions): void {
+            $told[] = [$event, $users->findById($eve)?->getStatus()->value, $transactions->isActive()];
+        });
+        $disabled = new DisabledAccount();
+        foreach (['signIns' => $signIns, 'acting' => $acting, 'journal' => $journal, 'events' => $events] as $part => $service) {
+            (new \ReflectionProperty($disabled, $part))->setValue($disabled, $service);
+        }
         $after = new EndSessionsOnStatusChange();
-        (new \ReflectionProperty($after, 'signIns'))->setValue($after, $signIns);
-        (new \ReflectionProperty($after, 'acting'))->setValue($after, $acting);
+        (new \ReflectionProperty($after, 'disabled'))->setValue($after, $disabled);
         (new \ReflectionProperty($after, 'users'))->setValue($after, $users);
+        (new \ReflectionProperty($after, 'orm'))->setValue($after, $this->orm);
         $container = $this->createMock(ContainerInterface::class);
         $container->method('get')->willReturnCallback(static fn (string $id): object => $id === EndSessionsOnStatusChange::class ? $after : throw new \LogicException($id));
         $records = $this->records();
@@ -229,6 +253,8 @@ final class PlatformUsersCrudTest extends TestCase
         $sessions = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_sign_in ORDER BY started_at')->fetchAll(), 'ended_reason');
         $acts = fn (): array => array_column($this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->fetchAll(), 'ended_reason');
         $open = fn (string $at): string => $signIns->open(new PlatformUser(id: $eve, email: 'eve@museum.test', passwordHash: 'x', tenantId: 'museum'), 'Firefox on Linux', 3600, new \DateTimeImmutable($at));
+        $journaled = fn (): array => array_map(static fn (array $row): array => [$row['kind'], $row['detail']], $this->orm->getAdapter()->execute('SELECT kind, detail FROM platform_user_security_event ORDER BY at, id')->fetchAll());
+        $gone = new UserDisabled($eve, 'museum');
         // What every session of hers holds, the site's own as well: over once it is another.
         $version = static fn (): ?int => $users->findById($eve)?->getCredentialVersion();
         $screen = new TestUsersCrud();
@@ -243,39 +269,74 @@ final class PlatformUsersCrudTest extends TestCase
             "INSERT INTO platform_user_act VALUES ('a', 's', 'owner', 'x', 0, :eve, 'museum', 'why', '2026-12-23 09:00:00', '2099-01-01 00:00:00', '2026-12-23 09:00:00', NULL, NULL)",
             ['eve' => $eve],
         );
+        $kept = static function () use ($records, $screen, $eve): string {
+            $row = $records->find($screen, $eve);
+            self::assertInstanceOf(PlatformUserResourceModel::class, $row);
+
+            return $row->status;
+        };
         $save(['displayName' => 'Eve', 'status' => 'active']);
-        self::assertSame([[null], [null], 0], [$sessions(), $acts(), $version()], 'a new name signs nobody out');
+        self::assertSame([[null], [null], 0, [], []], [$sessions(), $acts(), $version(), $told, $journaled()], 'a new name ends nothing');
 
         $save(['status' => 'disabled']);
         self::assertSame([SignInRegistry::ENDED_DISABLED], $sessions());
         self::assertSame([ActingAsUser::ENDED_DISABLED], $acts());
         self::assertGreaterThan(0, $whileOff = $version());
+        self::assertEquals([[$gone, 'disabled', false]], $told);
+        self::assertSame([['disabled', '{"sessions_ended":1}']], $journaled());
 
         // Left open while the user was off: over before they are let back in.
         $open('2026-12-23 10:00:00');
         $save(['status' => 'active']);
         self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED], $sessions());
         self::assertGreaterThan($whileOff, $whenBack = $version());
+        self::assertEquals([$gone, 'active', true], $told[1] ?? null, 'her tokens end again, and she is not back unless they do');
+        self::assertCount(2, $told);
+        self::assertCount(1, $journaled(), 'being let in is no switching off');
 
         // A status nobody knows let nobody in, and is put right here.
         $this->orm->getAdapter()->execute("UPDATE platform_user SET status = 'archived' WHERE email = 'eve@museum.test'");
-        self::assertSame('archived', $records->find($screen, $eve)?->status);
+        self::assertSame('archived', $kept());
         $save(['status' => 'active']);
-        self::assertSame('active', $records->find($screen, $eve)?->status);
+        self::assertSame('active', $kept());
         self::assertGreaterThan($whenBack, $whenBack = $version());
 
-        // Not signed out, not saved.
+        // Not all of it can be ended: she is switched off all the same, and what could be ended is.
         $this->orm->getAdapter()->execute('DROP TABLE platform_user_act');
         $open('2026-12-23 11:00:00');
+        $logged = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('error')->willReturnCallback(static function (string $message, array $context = []) use (&$logged): void {
+            $logged[] = [$message, $context['user'] ?? null, $context['error'] ?? null];
+        });
+        $bridge = new \ReflectionProperty(StaticLoggerBridge::class, 'logger');
+        $before = $bridge->getValue();
+        StaticLoggerBridge::set($logger);
         try {
             $save(['status' => 'disabled']);
-            self::fail('saved although the acts could not be ended');
+        } finally {
+            $bridge->setValue(null, $before);
+        }
+        self::assertCount(1, $logged);
+        self::assertSame(['Not all that a switched-off account had could be ended', $eve], \array_slice($logged[0], 0, 2));
+        self::assertIsString($logged[0][2]);
+        self::assertStringContainsString('platform_user_act', $logged[0][2]);
+        self::assertSame('disabled', $kept());
+        self::assertSame(array_fill(0, 3, SignInRegistry::ENDED_DISABLED), $sessions());
+        self::assertGreaterThan($whenBack, $offAgain = $version());
+        self::assertCount(2, $journaled());
+
+        // And is not let in, with nothing of that save kept.
+        $open('2026-12-23 12:00:00');
+        try {
+            $save(['status' => 'active']);
+            self::fail('let in although the acts could not be ended');
         } catch (\Throwable $e) {
             self::assertStringContainsString('platform_user_act', $e->getMessage());
         }
-        self::assertSame('active', $records->find($screen, $eve)?->status);
-        self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED, null], $sessions());
-        self::assertSame($whenBack, $version());
+        self::assertSame('disabled', $kept());
+        self::assertSame([...array_fill(0, 3, SignInRegistry::ENDED_DISABLED), null], $sessions());
+        self::assertSame($offAgain, $version());
     }
 
     #[Test]
