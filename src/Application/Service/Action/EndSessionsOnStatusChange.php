@@ -6,30 +6,31 @@ namespace Semitexa\Crud\Application\Service\Action;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
 use Semitexa\Crud\Application\Service\Screen\CrudAfterSaveInterface;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
-use Semitexa\Platform\User\Application\Service\ActingAsUser;
-use Semitexa\Platform\User\Application\Service\SignInRegistry;
+use Semitexa\Platform\User\Application\Service\DisabledAccount;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
 
 /**
  * PlatformUsersCrud's: a user switched off is out for good, not until they are switched on again,
- * and so is an owner acting as them. Switching on ends them too: a user switched off some other
- * way may have left sessions open, which nothing but the status was refusing.
+ * and so are an owner acting as them, their access tokens and their agents ({@see DisabledAccount}).
+ * Switching on ends them too: a user switched off some other way may have left something open,
+ * which nothing but the status was refusing.
  *
- * The console's sessions and the acts are rows, ended here one by one; the site's own are in no
- * table, and end with the account's credential version, which PlatformUser::withStatus() raises.
+ * What cannot be ended never keeps a user from being switched off: the status refuses it. It does
+ * keep them from being switched on, by the exception that takes the whole save back.
+ *
+ * The site's own sessions are in no table, and end with the account's credential version, which
+ * PlatformUser::withStatus() raises.
  */
 #[AsService]
 final class EndSessionsOnStatusChange implements CrudAfterSaveInterface
 {
     #[InjectAsReadonly]
-    protected SignInRegistry $signIns;
-
-    #[InjectAsReadonly]
-    protected ActingAsUser $acting;
+    protected DisabledAccount $disabled;
 
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
@@ -39,15 +40,23 @@ final class EndSessionsOnStatusChange implements CrudAfterSaveInterface
         if (!$before instanceof PlatformUserResourceModel || !$after instanceof PlatformUserResourceModel || $before->status === $after->status) {
             return;
         }
-        $now = new \DateTimeImmutable();
-        $this->signIns->endAll($after->id, SignInRegistry::ENDED_DISABLED, $now);
-        $this->acting->endAllAs($after->id, ActingAsUser::ENDED_DISABLED, $now);
-        // The screen writes the column, not through the model: the change is made there once more.
         $user = $this->users->findById($after->id);
-        if ($user !== null) {
-            // A status nobody knows was read as Disabled, and is put right from the screen as well.
-            $status = static fn (PlatformUserResourceModel $row): UserStatus => UserStatus::tryFrom($row->status) ?? UserStatus::Disabled;
-            $this->users->update($user->withStatus($status($before))->withStatus($status($after)));
+        if ($user === null) {
+            return;
         }
+        // A status nobody knows was read as Disabled, and is put right from the screen as well.
+        $status = static fn (PlatformUserResourceModel $row): UserStatus => UserStatus::tryFrom($row->status) ?? UserStatus::Disabled;
+        $now = new \DateTimeImmutable();
+        if ($status($after)->canAuthenticate()) {
+            $this->disabled->beforeLettingIn($user, $now);
+        } else {
+            try {
+                $this->disabled->switchedOff($user, $now);
+            } catch (\Throwable $e) {
+                StaticLoggerBridge::error('crud', 'Not all that a switched-off account had could be ended', ['user' => $user->getId(), 'error' => $e::class . ': ' . $e->getMessage()]);
+            }
+        }
+        // The screen writes the column, not through the model: the change is made there once more.
+        $this->users->update($user->withStatus($status($before))->withStatus($status($after)));
     }
 }

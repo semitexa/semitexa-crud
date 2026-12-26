@@ -50,7 +50,7 @@ abstract class PlatformUsersCrud extends CrudDefinition
             Field::choice('status', [
                 'active' => ['label' => 'Active', 'tone' => 'success'],
                 'disabled' => ['label' => 'Disabled', 'tone' => 'neutral'],
-            ])->required()->filterable()->sortable()->help('A disabled account cannot sign in; it is signed out everywhere.'),
+            ])->required()->filterable()->sortable()->help('A disabled account cannot sign in. It is signed out everywhere, and its access tokens and connected agents are revoked for good.'),
             Field::text('tenantId')->label('Site')->readOnly()->filterable()->sortable(),
             Field::datetime('lastLoginAt')->label('Last sign-in')->readOnly()->sortable(),
             Field::datetime('createdAt')->label('Created')->readOnly()->sortable()->hideOnList(),
