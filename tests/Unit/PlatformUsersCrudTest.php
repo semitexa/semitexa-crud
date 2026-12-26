@@ -230,11 +230,13 @@ final class PlatformUsersCrudTest extends TestCase
         foreach ([$signIns, $acting, $users, $journal] as $service) {
             (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
         }
-        // What the packages that keep something for her are told, and the status she has by then.
+        // What the packages that keep something for her are told, the status she has by then, and whether a failure of
+        // theirs (a deadlock, say) could still take that status back.
         $told = [];
+        $transactions = $this->orm->getTransactionManager();
         $events = $this->createMock(EventDispatcherInterface::class);
-        $events->method('dispatch')->willReturnCallback(static function (object $event) use (&$told, $users, $eve): void {
-            $told[] = [$event, $users->findById($eve)?->getStatus()->value];
+        $events->method('dispatch')->willReturnCallback(static function (object $event) use (&$told, $users, $eve, $transactions): void {
+            $told[] = [$event, $users->findById($eve)?->getStatus()->value, $transactions->isActive()];
         });
         $disabled = new DisabledAccount();
         foreach (['signIns' => $signIns, 'acting' => $acting, 'journal' => $journal, 'events' => $events] as $part => $service) {
@@ -243,6 +245,7 @@ final class PlatformUsersCrudTest extends TestCase
         $after = new EndSessionsOnStatusChange();
         (new \ReflectionProperty($after, 'disabled'))->setValue($after, $disabled);
         (new \ReflectionProperty($after, 'users'))->setValue($after, $users);
+        (new \ReflectionProperty($after, 'orm'))->setValue($after, $this->orm);
         $container = $this->createMock(ContainerInterface::class);
         $container->method('get')->willReturnCallback(static fn (string $id): object => $id === EndSessionsOnStatusChange::class ? $after : throw new \LogicException($id));
         $records = $this->records();
@@ -279,7 +282,7 @@ final class PlatformUsersCrudTest extends TestCase
         self::assertSame([SignInRegistry::ENDED_DISABLED], $sessions());
         self::assertSame([ActingAsUser::ENDED_DISABLED], $acts());
         self::assertGreaterThan(0, $whileOff = $version());
-        self::assertEquals([[$gone, 'disabled']], $told);
+        self::assertEquals([[$gone, 'disabled', false]], $told);
         self::assertSame([['disabled', '{"sessions_ended":1}']], $journaled());
 
         // Left open while the user was off: over before they are let back in.
@@ -287,8 +290,8 @@ final class PlatformUsersCrudTest extends TestCase
         $save(['status' => 'active']);
         self::assertSame([SignInRegistry::ENDED_DISABLED, SignInRegistry::ENDED_DISABLED], $sessions());
         self::assertGreaterThan($whileOff, $whenBack = $version());
-        self::assertCount(2, $told, 'her tokens end again before she is back');
-        self::assertEquals($gone, $told[1][0]);
+        self::assertEquals([$gone, 'active', true], $told[1] ?? null, 'her tokens end again, and she is not back unless they do');
+        self::assertCount(2, $told);
         self::assertCount(1, $journaled(), 'being let in is no switching off');
 
         // A status nobody knows let nobody in, and is put right here.
@@ -304,7 +307,7 @@ final class PlatformUsersCrudTest extends TestCase
         $logged = [];
         $logger = $this->createMock(LoggerInterface::class);
         $logger->method('error')->willReturnCallback(static function (string $message, array $context = []) use (&$logged): void {
-            $logged[] = $context['error'] ?? null;
+            $logged[] = [$message, $context['user'] ?? null, $context['error'] ?? null];
         });
         $bridge = new \ReflectionProperty(StaticLoggerBridge::class, 'logger');
         $before = $bridge->getValue();
@@ -315,8 +318,9 @@ final class PlatformUsersCrudTest extends TestCase
             $bridge->setValue(null, $before);
         }
         self::assertCount(1, $logged);
-        self::assertIsString($logged[0]);
-        self::assertStringContainsString('platform_user_act', $logged[0]);
+        self::assertSame(['Not all that a switched-off account had could be ended', $eve], \array_slice($logged[0], 0, 2));
+        self::assertIsString($logged[0][2]);
+        self::assertStringContainsString('platform_user_act', $logged[0][2]);
         self::assertSame('disabled', $kept());
         self::assertSame(array_fill(0, 3, SignInRegistry::ENDED_DISABLED), $sessions());
         self::assertGreaterThan($whenBack, $offAgain = $version());
