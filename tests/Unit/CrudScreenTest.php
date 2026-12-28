@@ -12,6 +12,7 @@ use Semitexa\Core\Authorization\SubjectInterface;
 use Semitexa\Authorization\Domain\Enum\DenyReason;
 use Semitexa\Authorization\Domain\Model\AccessDecision;
 use Semitexa\Authorization\Domain\Model\AccessPolicy;
+use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\PayloadAccessType;
@@ -57,9 +58,12 @@ use Semitexa\Orm\Metadata\ResourceModelMetadataRegistry;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\ResourceModelQuery;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
+use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetForVisitorInterface;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
 use Semitexa\PlatformUi\Domain\Model\Field\Field;
+use Semitexa\Ssr\Application\Service\Extension\TwigExtensionCatalog;
+use Semitexa\Ssr\Application\Service\Extension\TwigExtensionRegistry;
 
 /**
  * tk-rs-crud-runtime: one #[AsCrud] class is a protected route with two
@@ -462,6 +466,63 @@ final class CrudScreenTest extends TestCase
         self::assertStringContainsString('`name` LIKE', (string) $this->db->first('SELECT COUNT')['sql'], 'the screen\'s query(), not the whole table');
     }
 
+    /** A dashboard is a page of another app or of none, so the gate that refuses the screen does not see its widgets. */
+    #[Test]
+    public function the_widgets_of_a_screen_are_not_for_a_visitor_the_site_refuses_its_app(): void
+    {
+        $answers = [];
+        foreach ([GadgetCountFixture::class, RecentGadgetsFixture::class] as $class) {
+            $widget = $this->action($class);
+            self::assertInstanceOf(UiWidgetForVisitorInterface::class, $widget);
+            foreach ([null, AppSiteState::On, AppSiteState::Off, AppSiteState::Restricted] as $state) {
+                $this->site->state = $state;
+                $answers[$class][] = $widget->isForVisitor();
+            }
+        }
+
+        $expected = [true, true, false, false];
+        self::assertSame([GadgetCountFixture::class => $expected, RecentGadgetsFixture::class => $expected], $answers);
+        self::assertSame([], $this->db->executed, 'asking reads no record');
+    }
+
+    #[Test]
+    public function the_navigation_leaves_out_a_screen_of_an_app_the_site_refuses(): void
+    {
+        $listed = [];
+        foreach ([null, AppSiteState::Off] as $state) {
+            $this->site->state = $state;
+            $nav = CrudTwigExtension::nav([['label' => 'Shop', 'items' => [['label' => 'Home', 'href' => '/']]]], $this->site->screenAccess());
+            $listed[] = array_map(static fn (array $group): array => array_column($group['items'], 'label'), array_column($nav, null, 'label'));
+        }
+
+        self::assertSame([
+            ['Shop' => ['Home', 'Gadgets'], 'Workshop' => ['Parts']],
+            ['Shop' => ['Home'], 'Workshop' => ['Parts']],
+        ], $listed);
+    }
+
+    /** Twig compiles crud_nav() into a call of nav() by its name: a page compiled by an earlier release goes past whatever the function is registered with. */
+    #[Test]
+    public function a_page_compiled_before_the_rule_was_there_asks_it_too(): void
+    {
+        $rule = new \ReflectionProperty(CrudTwigExtension::class, 'rule');
+        $before = $rule->getValue();
+        $registry = TwigExtensionRegistry::getCatalog();
+        $catalog = new TwigExtensionCatalog();
+        $this->site->state = AppSiteState::Off;
+        try {
+            TwigExtensionRegistry::setCatalog($catalog);
+            $extension = new CrudTwigExtension();
+            (new \ReflectionProperty($extension, 'apps'))->setValue($extension, $this->site->screenAccess());
+            $extension->registerFunctions();
+            self::assertSame(['Workshop'], array_column(CrudTwigExtension::nav([]), 'label'));
+        } finally {
+            $rule->setValue(null, $before);
+            TwigExtensionRegistry::setCatalog($registry);
+        }
+        self::assertNotSame([], (new \ReflectionClass(CrudTwigExtension::class))->getAttributes(AsService::class), 'the container builds it: `new` would leave the rule out');
+    }
+
     // ---------------------------------------------------------------------
 
     /** @param list<string> $ids */
@@ -536,6 +597,9 @@ final class CrudScreenTest extends TestCase
         (new \ReflectionProperty($action, 'records'))->setValue($action, $records);
         if (property_exists($action, 'apps')) {
             (new \ReflectionProperty($action, 'apps'))->setValue($action, $this->site->screenAccess());
+        }
+        if (property_exists($action, 'screenApps')) {
+            (new \ReflectionProperty($action, 'screenApps'))->setValue($action, $this->site->screenAccess());
         }
         if (property_exists($action, 'relations')) {
             $relations = new \Semitexa\Crud\Application\Service\Relation\RelationOptions();
@@ -746,6 +810,15 @@ final class MarkGadgetsFixture implements CrudActionHandlerInterface
 
 #[\Semitexa\PlatformUi\Attribute\AsDashboardWidget(dashboard: 'test')]
 final class GadgetCountFixture extends \Semitexa\Crud\Application\Service\Dashboard\RecordCountWidget
+{
+    public static function screen(): string
+    {
+        return GadgetCrudFixture::class;
+    }
+}
+
+#[\Semitexa\PlatformUi\Attribute\AsDashboardWidget(dashboard: 'test')]
+final class RecentGadgetsFixture extends \Semitexa\Crud\Application\Service\Dashboard\RecentRecordsWidget
 {
     public static function screen(): string
     {

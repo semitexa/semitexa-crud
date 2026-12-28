@@ -71,6 +71,18 @@ final class SettingsPageTest extends TestCase
     }
 
     #[Test]
+    public function the_navigation_leaves_out_a_page_of_an_app_the_site_refuses(): void
+    {
+        $listed = [];
+        foreach ([null, AppSiteState::Off] as $state) {
+            $this->site->state = $state;
+            $listed[] = array_column(CrudTwigExtension::nav([], $this->site->screenAccess()), 'label');
+        }
+
+        self::assertSame([['Admin'], []], $listed, 'and a group of nothing else is not drawn');
+    }
+
+    #[Test]
     public function a_value_is_what_was_saved_else_the_field_default(): void
     {
         $this->store->rows['test.shop'] = ['name' => 'Corner shop'];
