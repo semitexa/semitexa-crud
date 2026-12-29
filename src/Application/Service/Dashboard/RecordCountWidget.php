@@ -7,11 +7,13 @@ namespace Semitexa\Crud\Application\Service\Dashboard;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
+use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Orm\Domain\Model\ResourceMetadata;
 use Semitexa\Orm\Metadata\ColumnRef;
 use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Query\ResourceModelQuery;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiDashboardWidgetInterface;
+use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetForVisitorInterface;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetPermissionInterface;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetWatchesInterface;
 use Semitexa\PlatformUi\Domain\Model\Dashboard\UiWidget;
@@ -19,7 +21,7 @@ use Semitexa\PlatformUi\Domain\Model\Dashboard\UiWidget;
 /**
  * How many records a CRUD screen holds, with a trend of how many were created
  * per day (when the model has a created column) and this week against last.
- * Shown only to who may read the screen; links to it.
+ * Shown only to who may read the screen, and only where the site has the screen's app; links to it.
  *
  *     #[AsService]
  *     #[AsDashboardWidget(dashboard: 'admin', order: 10)]
@@ -28,10 +30,13 @@ use Semitexa\PlatformUi\Domain\Model\Dashboard\UiWidget;
  *         public static function screen(): string { return ProductCrud::class; }
  *     }
  */
-abstract class RecordCountWidget implements UiDashboardWidgetInterface, UiWidgetPermissionInterface, UiWidgetWatchesInterface
+abstract class RecordCountWidget implements UiDashboardWidgetInterface, UiWidgetPermissionInterface, UiWidgetForVisitorInterface, UiWidgetWatchesInterface
 {
     #[InjectAsReadonly]
     protected CrudRecords $records;
+
+    #[InjectAsReadonly]
+    protected ScreenAppAccess $screenApps;
 
     /** @return class-string<CrudDefinition> */
     abstract public static function screen(): string;
@@ -58,6 +63,14 @@ abstract class RecordCountWidget implements UiDashboardWidgetInterface, UiWidget
         $class = static::screen();
 
         return (new $class())->crud()->permissionFor('read');
+    }
+
+    /** The gate asks for the screen's own page; a dashboard is a page of another app, or of none. */
+    public function isForVisitor(): bool
+    {
+        $class = static::screen();
+
+        return !$this->screenApps->refuses(new $class());
     }
 
     /** The screen's model: a write to it redraws the widget. */

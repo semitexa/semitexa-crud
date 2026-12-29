@@ -63,11 +63,23 @@ final class SettingsPageTest extends TestCase
         self::assertSame(['shop.settings'], $page->requiredPermissions(ShopSettingsFixture::class));
         self::assertSame(['Shop', 'Mail'], array_map(static fn (AsSettingsPage $p): string => $p->title, SettingsPages::inGroup('shop')));
 
-        $nav = CrudTwigExtension::nav([]);
+        $nav = CrudTwigExtension::nav([], $this->site->screenAccess());
         self::assertSame(['label' => 'Admin', 'items' => [['label' => 'Shop settings', 'href' => '/settings/shop', 'icon' => 'settings', 'match' => 'exact', 'permission' => 'shop.settings']]], $nav[0]);
 
         $this->expectException(\LogicException::class);
         SettingsPages::discover([ShopSettingsFixture::class, ShopTwinSettingsFixture::class]);
+    }
+
+    #[Test]
+    public function the_navigation_leaves_out_a_page_of_an_app_the_site_refuses(): void
+    {
+        $listed = [];
+        foreach ([null, AppSiteState::Off] as $state) {
+            $this->site->state = $state;
+            $listed[] = array_column(CrudTwigExtension::nav([], $this->site->screenAccess()), 'label');
+        }
+
+        self::assertSame([['Admin'], []], $listed, 'and a group of nothing else is not drawn');
     }
 
     #[Test]

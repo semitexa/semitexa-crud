@@ -7,10 +7,12 @@ namespace Semitexa\Crud\Application\Service\Dashboard;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Crud\Application\Payload\Request\CrudDefinition;
 use Semitexa\Crud\Application\Service\Screen\CrudRecords;
+use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Orm\Domain\Model\ResourceMetadata;
 use Semitexa\Orm\Metadata\ColumnRef;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiDashboardWidgetInterface;
+use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetForVisitorInterface;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetPermissionInterface;
 use Semitexa\PlatformUi\Application\Service\Dashboard\UiWidgetWatchesInterface;
 use Semitexa\PlatformUi\Domain\Model\Dashboard\UiWidget;
@@ -18,12 +20,15 @@ use Semitexa\PlatformUi\Domain\Model\Dashboard\UiWidget;
 /**
  * The records of a CRUD screen changed most recently (by its updated, else
  * created column), each a link to its view dialog. Shown only to who may read
- * the screen.
+ * the screen, and only where the site has the screen's app.
  */
-abstract class RecentRecordsWidget implements UiDashboardWidgetInterface, UiWidgetPermissionInterface, UiWidgetWatchesInterface
+abstract class RecentRecordsWidget implements UiDashboardWidgetInterface, UiWidgetPermissionInterface, UiWidgetForVisitorInterface, UiWidgetWatchesInterface
 {
     #[InjectAsReadonly]
     protected CrudRecords $records;
+
+    #[InjectAsReadonly]
+    protected ScreenAppAccess $screenApps;
 
     /** @return class-string<CrudDefinition> */
     abstract public static function screen(): string;
@@ -38,6 +43,14 @@ abstract class RecentRecordsWidget implements UiDashboardWidgetInterface, UiWidg
         $class = static::screen();
 
         return (new $class())->crud()->permissionFor('read');
+    }
+
+    /** The gate asks for the screen's own page; a dashboard is a page of another app, or of none. */
+    public function isForVisitor(): bool
+    {
+        $class = static::screen();
+
+        return !$this->screenApps->refuses(new $class());
     }
 
     /** The screen's model: a write to it redraws the widget. */
