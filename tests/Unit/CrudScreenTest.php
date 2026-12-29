@@ -513,11 +513,14 @@ final class CrudScreenTest extends TestCase
         try {
             TwigExtensionRegistry::setCatalog($catalog);
             $rule->setValue(null, null);
+            (new CrudTwigExtension())->registerFunctions();
+            self::assertNotSame([], (new \ReflectionProperty($catalog, 'functions'))->getValue($catalog), 'a page that calls it is drawn');
             $own = [['label' => 'Shop', 'items' => [['label' => 'Home', 'href' => '/']]]];
             self::assertSame($own, CrudTwigExtension::nav($own), 'with no rule to ask, the page has its own items and no screen');
             $extension = new CrudTwigExtension();
             (new \ReflectionProperty($extension, 'apps'))->setValue($extension, $this->site->screenAccess());
             $extension->registerFunctions();
+            (new CrudTwigExtension())->registerFunctions(); // which takes no rule from the worker
             self::assertSame(['Workshop'], array_column(CrudTwigExtension::nav([]), 'label'));
         } finally {
             $rule->setValue(null, $before);

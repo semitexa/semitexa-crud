@@ -38,15 +38,15 @@ final class CrudTwigExtension
          *
          *     {% set appNav = crud_nav([{label: 'Lab', items: […]}]) %}
          */
-        self::$rule = $this->apps;
+        self::$rule = $this->apps ?? self::$rule; // built by hand, without a container, it still has the function
         TwigExtensionRegistry::registerFunction('crud_nav', self::nav(...));
     }
 
     /**
      * A template Twig compiled calls this method itself, one compiled by an earlier release too, so
      * the rule is asked here and not in a wrapper crud_nav() would be registered with. Without a
-     * rule (this extension failed at boot, and the log has why) no screen is offered: whether its
-     * app is open is not known.
+     * rule (no container built this extension) no screen is offered: whether its app is open is
+     * not known.
      *
      * @param list<array{label: string, items: list<array<string, mixed>>}> $nav
      * @param ?ScreenAppAccess $apps whom to ask instead of the worker's rule (tests)
