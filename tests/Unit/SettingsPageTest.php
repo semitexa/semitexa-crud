@@ -63,7 +63,7 @@ final class SettingsPageTest extends TestCase
         self::assertSame(['shop.settings'], $page->requiredPermissions(ShopSettingsFixture::class));
         self::assertSame(['Shop', 'Mail'], array_map(static fn (AsSettingsPage $p): string => $p->title, SettingsPages::inGroup('shop')));
 
-        $nav = CrudTwigExtension::nav([]);
+        $nav = CrudTwigExtension::nav([], $this->site->screenAccess());
         self::assertSame(['label' => 'Admin', 'items' => [['label' => 'Shop settings', 'href' => '/settings/shop', 'icon' => 'settings', 'match' => 'exact', 'permission' => 'shop.settings']]], $nav[0]);
 
         $this->expectException(\LogicException::class);

@@ -281,7 +281,7 @@ final class CrudScreenTest extends TestCase
     #[Test]
     public function navigation_and_commands_carry_the_permission_to_read(): void
     {
-        $nav = CrudTwigExtension::nav([['label' => 'Shop', 'items' => [['label' => 'Home', 'href' => '/']]]]);
+        $nav = CrudTwigExtension::nav([['label' => 'Shop', 'items' => [['label' => 'Home', 'href' => '/']]]], $this->site->screenAccess());
         self::assertSame(['Home', 'Gadgets'], array_column($nav[0]['items'], 'label'));
         self::assertSame('gadgets.read', $nav[0]['items'][1]['permission'], 'the app shell lists it only for who may read');
         self::assertSame('Workshop', $nav[1]['label']);
@@ -512,6 +512,9 @@ final class CrudScreenTest extends TestCase
         $this->site->state = AppSiteState::Off;
         try {
             TwigExtensionRegistry::setCatalog($catalog);
+            $rule->setValue(null, null);
+            $own = [['label' => 'Shop', 'items' => [['label' => 'Home', 'href' => '/']]]];
+            self::assertSame($own, CrudTwigExtension::nav($own), 'with no rule to ask, the page has its own items and no screen');
             $extension = new CrudTwigExtension();
             (new \ReflectionProperty($extension, 'apps'))->setValue($extension, $this->site->screenAccess());
             $extension->registerFunctions();
