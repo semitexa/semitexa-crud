@@ -7,6 +7,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
+## Unreleased
+
+### Fixed
+- On SQLite the command palette did not find a record by a text with `%`, `_` or a backslash in it: `50%` missed `Lamp 50% off`. It does now, as on MySQL.
+
 ## 2026.12.30.0435 — 2026-12-30
 
 ### Changed

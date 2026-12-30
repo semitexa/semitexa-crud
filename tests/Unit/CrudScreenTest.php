@@ -16,6 +16,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\PayloadAccessType;
+use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Resource\RenderProfile;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Core\Tool\AppSiteState;
@@ -46,6 +47,9 @@ use Semitexa\Orm\Adapter\QueryResult;
 use Semitexa\Orm\Adapter\ServerCapability;
 use Semitexa\Orm\Application\Service\Hydration\ResourceModelHydrator;
 use Semitexa\Orm\Application\Service\Persistence\AggregateWriteEngine;
+use Semitexa\Orm\Application\Service\Schema\SchemaCollector;
+use Semitexa\Orm\Application\Service\Schema\SqliteSchemaComparator;
+use Semitexa\Orm\Application\Service\Sync\SyncEngine;
 use Semitexa\Orm\Attribute\Column;
 use Semitexa\Orm\Attribute\FromTable;
 use Semitexa\Orm\Attribute\HasMany;
@@ -54,6 +58,7 @@ use Semitexa\Orm\Attribute\PrimaryKey;
 use Semitexa\Orm\Attribute\TenantExempt;
 use Semitexa\Orm\Attribute\Version;
 use Semitexa\Orm\Domain\Enum\RelationWritePolicy;
+use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\Metadata\ResourceModelMetadataRegistry;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\ResourceModelQuery;
@@ -325,7 +330,7 @@ final class CrudScreenTest extends TestCase
         $select = (string) $this->db->first('SELECT')['sql'];
         self::assertStringContainsString('`name` LIKE', $select, 'by the searchable field, inside query()');
         self::assertStringNotContainsString('`sku` LIKE', $select, 'not by a field the grid does not search');
-        self::assertContains('%Gad\\_%', $this->db->first('SELECT')['params'], 'the visitor\'s wildcards match literally');
+        self::assertContains('%Gad!_%', $this->db->first('SELECT')['params'], 'the visitor\'s wildcards match literally');
 
         $this->grant(['gadgets.read']);
         $commands = iterator_to_array($this->action(CrudScreenCommands::class)->search('Gad', 10), false);
@@ -337,6 +342,32 @@ final class CrudScreenTest extends TestCase
         $commands = iterator_to_array($this->action(CrudScreenCommands::class)->search('Gad', 10), false);
         self::assertSame([], $commands, 'no screen and no record the visitor may not read');
         self::assertNull($this->db->first('SELECT'), 'a screen the visitor may not read is not even queried');
+    }
+
+    /** The backslash the pattern was escaped with means nothing to SQLite: `50%` found no record there. */
+    #[Test]
+    public function ctrl_k_finds_a_percent_sign_and_cyrillic_on_sqlite(): void
+    {
+        $this->grant(['gadgets.read']);
+        $orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $db = $orm->getAdapter();
+        $models = $this->createStub(ClassDiscovery::class);
+        $models->method('findClassesWithAttribute')->willReturn([CrudGadgetModel::class]);
+        foreach ((new SyncEngine($db))->buildPlan((new SqliteSchemaComparator($db))->compare((new SchemaCollector($models, 'sqlite'))->collect()))->getOperations() as $made) {
+            $db->execute($made->sql);
+        }
+        foreach (['Lamp 50% off', 'Lamp 500 watt', 'Музей', 'C:\\lamps'] as $i => $name) {
+            $row = ['id' => 'gad-' . $i, 'name' => $name, 'sku' => 's-' . $i] + self::storedGadget();
+            $db->execute('INSERT INTO crud_gadgets (' . implode(', ', array_keys($row)) . ') VALUES (:' . implode(', :', array_keys($row)) . ')', $row);
+        }
+        $found = fn (string $query): array => array_map(
+            static fn ($c): string => $c->href,
+            iterator_to_array($this->action(CrudScreenCommands::class, $db)->search($query, 10), false),
+        );
+
+        self::assertSame(['/crud/gadgets?view=gad-0'], $found('50%'));
+        self::assertSame(['/crud/gadgets?view=gad-2'], $found('музей'));
+        self::assertSame(['/crud/gadgets?view=gad-3'], $found('C:\\'));
     }
 
     #[Test]
@@ -587,10 +618,10 @@ final class CrudScreenTest extends TestCase
      * @param class-string<T> $class
      * @return T
      */
-    private function action(string $class): object
+    private function action(string $class, ?DatabaseAdapterInterface $db = null): object
     {
-        $engine = new AggregateWriteEngine($this->db, new ResourceModelHydrator());
-        $db = $this->db;
+        $db ??= $this->db;
+        $engine = new AggregateWriteEngine($db, new ResourceModelHydrator());
         $orm = $this->createMock(OrmManager::class);
         $orm->method('getResourceModelMetadataRegistry')->willReturn(ResourceModelMetadataRegistry::default());
         $orm->method('getAggregateWriteEngine')->willReturn($engine);
