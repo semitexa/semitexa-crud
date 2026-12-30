@@ -12,6 +12,7 @@ use Semitexa\Crud\Application\Service\Screen\ScreenAppAccess;
 use Semitexa\Crud\Application\Service\Settings\SettingsPages;
 use Semitexa\Crud\Attribute\AsCrud;
 use Semitexa\Orm\Metadata\ColumnRef;
+use Semitexa\Orm\Query\LikePattern;
 use Semitexa\PlatformUi\Application\Service\Access\UiPermissions;
 use Semitexa\PlatformUi\Domain\Model\Field\UiField;
 use Semitexa\PlatformUi\Application\Service\Field\UiFieldSet;
@@ -147,7 +148,7 @@ final class CrudScreenCommands implements UiCommandSourceInterface
         $verb = UiPermissions::permits($crud->permissionFor('edit')) ? 'edit' : 'view';
         $items = [];
         $records = $this->records->scoped($screen)
-            ->whereAnyLike($columns, '%' . addcslashes($query, '\\%_') . '%')
+            ->whereAnyLike($columns, LikePattern::contains($query))
             ->limit($limit)
             ->fetchAll();
         foreach ($records as $record) {
